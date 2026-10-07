@@ -149,3 +149,21 @@ Reviewer focus:
 - `src/hooks/useJobs.ts`: verify mutations invalidate the correct query key.
 - `src/components/billing/BillingWorkspace.tsx`: verify UI stays presentational and does not absorb business logic.
 What a stronger reviewer would flag: Letting job execution happen only from the UI with no internal route or persisted job state.
+
+## Reconciling the journal with the code in this clone
+
+The stages record intent; this section records what a reviewer finds when checking them against the committed code. Line numbers refer to this clone.
+
+- **Stage 2 / Slice 1 (enums plus TS literals).** Implemented (`prisma/schema.prisma:18-81`, `src/types/domain.ts:10-37`). The literals are hand-copied, so the "enum drift" the slice warns about is possible; no test compares the two lists.
+- **Stage 3 / Slice 2 (auth and named capabilities).** `resolveActorFromRequest` does reject expired sessions (`src/repositories/authRepository.ts:49-51`), satisfying the Slice 2 reviewer focus. Not recorded: session tokens are stored in plaintext (`:32`) and logout only clears the cookie (`src/app/api/auth/session/route.ts:41-48`).
+- **Stage 4 / Slice 3 (billing services).** Transition validation does happen before persistence (`src/services/billingService.ts:47`) and audit after (`:55-61`). The journal does not mention that the required cancellation reason is never stored, or that there are no transactions.
+- **Slice 4 (onboarding ownership).** Employee ownership is checked by record, not just role (`src/services/onboardingService.ts:77-86`). The slice's third focus, "stage advancement only happens when required tasks are complete", holds, but the converse fails: when a later stage's tasks are completed early, advancement stops one stage short (see `docs/architecture/domain-model.md`).
+- **Decision 4 (persisted jobs).** Jobs are persisted, but "retryability" is not implemented: `FAILED` jobs are never re-queued, and the runner performs no side effect beyond an audit row (`src/services/jobService.ts:31-52`).
+- **Stage 5 (UI).** Not recorded: every workspace falls back to mock data on any error (`src/components/billing/BillingWorkspace.tsx:27-28`), which hides 401/403.
+- **Unrecorded leak.** `include: { user: true }` in `src/repositories/onboardingRepository.ts` (`:29`, `:45`, `:103`, `:120`) serializes password hashes to the client; the Slice 4 reviewer focus on read scoping would not catch it because the scope is correct and the shape is wrong.
+
+## Exercises
+
+1. **Goal:** add the missing decision. **Check:** write "Decision 5: Session storage" (signed JWT vs plaintext DB token vs hashed DB token) in the format above, choose one, and list what logout must do under your choice.
+2. **Goal:** grade the slices. **Check:** for each slice, mark every "Reviewer focus" bullet as holds / partially holds / fails, citing a file and line.
+3. **Goal:** write the follow-up slice. **Check:** draft "Slice 6 — Hardening" listing the files you would change for the hash leak, logout revocation, and transactions, and one thing a junior reviewer might miss (for example: Prisma `include` returns every scalar column).
